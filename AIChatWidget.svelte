@@ -7,6 +7,7 @@
   import { addUtmParams, toSamePageAnchor } from './utils/url.js';
   import { chatState } from './utils/stores.js';
   import { normalizeGateQuestion, normalizeGateChoice, mergeGateContext } from './utils/gateQuestion.js';
+  import { normalizeSuggestion, mergeSuggestionContext } from './utils/suggestion.js';
   import ChatButton from './components/ChatButton.svelte';
   import ChatHeader from './components/ChatHeader.svelte';
   import Messages from './components/Messages.svelte';
@@ -64,6 +65,8 @@
   export let fontSize = '16px';
   export let zIndex = 1000;
   export let customCSS = '';
+  // Opt-in: put the message text in the autocust:messageSent / messageReceived events
+  export let emitMessageText = false;
   
   setContext('widgetConfig', {
     title,
@@ -644,6 +647,15 @@
 
     socket.on('done', () => {
       chatState.update(s => ({ ...s, loadingState: null }));
+      if (isStreamingMessage) {
+        const received = $chatState.messages.at(-1);
+        dispatchMessageEvent('autocust:messageReceived', {
+          sender: streamingSender,
+          messageId: received?.sender === streamingSender ? received.id : null,
+          text: currentAssistantMessage.replace(/\【.*?】/g, ''),
+          ctaUrls: received?.sender === streamingSender ? (received.links || []).map(l => l.url) : [],
+        });
+      }
       messagesComponent?.cleanupAfterStreaming();
       // Ensure final state of messages is saved
       if ($chatState.messages.length > 0) {
@@ -652,12 +664,16 @@
       currentAssistantMessage = ''; // Reset after potential save
       isStreamingMessage = false;
       streamingSender = null;
+      flushPendingSuggestion();
     });
 
     socket.on('error', (content) => {
       chatState.update(s => ({ ...s, loadingState: null }));
       console.error('Socket.IO error:', content);
       addMessageToUI($_('status.error'), 'assistant'); // This will save
+      isStreamingMessage = false;
+      streamingSender = null;
+      flushPendingSuggestion();
     });
 
     socket.on('disconnect', (reason) => {
@@ -779,6 +795,8 @@
           url: additionalData.url || '',
           ctaText: additionalData.ctaText || displayCtaText,
           ...(additionalData.kind ? { kind: additionalData.kind } : {}),
+          ...(additionalData.suggestion ? { suggestion: additionalData.suggestion } : {}),
+          id: additionalData.id || generateUUID(),
           date: new Date()
         }
       ]
@@ -885,8 +903,11 @@
 
   // The API replaces the whole context on every `context` event: send the widget
   // context merged with the gate choice, or the plain context when there is no choice.
+  // The latest suggest() proposal is merged too, so the LLM knows what the user answers to.
   function getContextToSend() {
-    return gate && gateChoice ? mergeGateContext(context, gateChoice) : context;
+    const base = gate && gateChoice ? mergeGateContext(context, gateChoice) : context;
+    const suggestion = [...$chatState.messages].reverse().find(m => m.kind === 'suggestion' && m.suggestion);
+    return suggestion ? mergeSuggestionContext(base, suggestion) : base;
   }
 
   function emitContext() {
@@ -895,6 +916,109 @@
     if (contextToSend) {
       socket.emit('context', contextToSend);
     }
+  }
+
+  // --- Public API for the host page (exposed by embed.js on window.autocustChatWidget) ---
+
+  // Metadata only by default: the text goes in only with data-emit-message-text="true",
+  // because any script on the host page can listen to window events.
+  function dispatchMessageEvent(name, { text, ...meta }) {
+    if (typeof window === 'undefined' || isDemo) return;
+    const detail = {
+      sessionId,
+      ...meta,
+      length: text.length,
+      timestamp: new Date().toISOString(),
+    };
+    if (emitMessageText === true) detail.text = text;
+    window.dispatchEvent(new CustomEvent(name, { detail }));
+  }
+
+  // Replaces the whole widget context (same as data-context) and sends it now.
+  // Reassigning `context` makes reconnects send the new value too.
+  export function updateContext(newContext) {
+    context = newContext ?? null;
+    emitContext();
+  }
+
+  // A suggestion added while a reply streams would be overwritten by the next
+  // tokens (they update the last assistant message): hold it until 'done'.
+  let pendingSuggestion = null;
+
+  function flushPendingSuggestion() {
+    if (!pendingSuggestion) return;
+    const queued = pendingSuggestion;
+    pendingSuggestion = null;
+    addSuggestionMessage(queued);
+  }
+
+  function addSuggestionMessage({ id, suggestion }) {
+    addMessageToUI(suggestion.text, 'assistant', {
+      kind: 'suggestion',
+      id,
+      url: suggestion.ctaUrl || '',
+      ...(suggestion.ctaText ? { ctaText: suggestion.ctaText } : {}),
+      suggestion: { id, text: suggestion.text, options: suggestion.options, chosen: null },
+    });
+    emitContext();
+  }
+
+  // Shows a proposal from the host page as an assistant bubble, without calling the LLM.
+  // Returns the suggestion id, or null when the input is invalid or the gate is pending.
+  export function showSuggestion(raw) {
+    const suggestion = normalizeSuggestion(raw);
+    if (!suggestion) {
+      console.warn('autocustChatWidget.suggest: invalid suggestion', raw);
+      return null;
+    }
+    if (gatePending) {
+      console.warn('autocustChatWidget.suggest: ignored while the gate question is unanswered');
+      return null;
+    }
+    const entry = { id: generateUUID(), suggestion };
+    if ($chatState.loadingState || isStreamingMessage) {
+      pendingSuggestion = entry;
+    } else {
+      addSuggestionMessage(entry);
+    }
+    return entry.id;
+  }
+
+  function dispatchSuggestionClicked(message, detail) {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent('autocust:suggestionClicked', {
+      detail: {
+        sessionId,
+        suggestionId: message.suggestion.id,
+        ...detail,
+        timestamp: new Date().toISOString(),
+      },
+    }));
+  }
+
+  function selectSuggestionOption({ message, option }) {
+    if (message.suggestion.chosen) return;
+    if (isDemo || !wsConnected || $chatState.loadingState) return;
+
+    dispatchSuggestionClicked(message, { action: 'option', optionId: option.id, label: option.label });
+
+    // Mark as answered (hides the buttons, also after a reload) and tell the LLM the choice
+    chatState.update(s => ({
+      ...s,
+      messages: s.messages.map(m => m.id === message.id
+        ? { ...m, suggestion: { ...m.suggestion, chosen: option.label } }
+        : m),
+    }));
+    persistSessionState($chatState.messages);
+    emitContext();
+
+    // Sent as a normal user message, so the LLM answers it
+    chatState.update(s => ({ ...s, userInput: option.label }));
+    sendMessage();
+  }
+
+  function handleSuggestionCta({ message }) {
+    dispatchSuggestionClicked(message, { action: 'cta', url: message.url });
   }
 
   // Keeps the question bubble in sync with the config: added right after the greeting
@@ -959,6 +1083,13 @@
 
     try {
       socket.emit('message', { chatInput: message });
+      const sent = $chatState.messages.at(-1);
+      dispatchMessageEvent('autocust:messageSent', {
+        sender: 'user',
+        messageId: sent?.id ?? null,
+        text: message,
+        ctaUrls: [],
+      });
     } catch (err) {
       console.error("Error sending message:", err);
       addMessageToUI($_('status.sendError'), 'assistant'); // This will save
@@ -1225,6 +1356,8 @@
         bind:this={messagesComponent}
         gateOptions={gatePending ? gate.options : null}
         on:select={(e) => selectGateOption(e.detail)}
+        on:suggestionSelect={(e) => selectSuggestionOption(e.detail)}
+        on:suggestionCta={(e) => handleSuggestionCta(e.detail)}
       />
 
       {#if predefinedQuestions && predefinedQuestions.length > 0 && !gatePending}

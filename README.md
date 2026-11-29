@@ -87,6 +87,7 @@ To use the AI Chat Widget on your website, add the following script tag anywhere
 - `data-is-demo`: Set to `true` to enable demo mode. This shows a predefined conversation including a product carousel and disables real chat functionality (API connection, message sending). Default is `false`.
 - `data-closable`: Set to `false` to hide the close button (x) in the chat header, preventing users from closing the chat window once opened. Default is `true`.
 - `data-custom-css`: A raw CSS string that is injected into the widget's Shadow DOM for advanced styling needs. Use with caution; see "Advanced Styling Escape Hatch".
+- `data-emit-message-text`: Set to `true` to include the message text in the `autocust:messageSent` and `autocust:messageReceived` events. Default is `false` (metadata only). Any script on the page can listen to these events, so enable it only when you control every script on the page.
 
 ### Supported Positions
 
@@ -124,6 +125,36 @@ Example link that opens the widget, injects a question, and sends it:
 ```
 
 See `examples/landing.html` for a ready-to-run landing page demonstrating the widget plus programmatic triggers.
+
+### Update the context at runtime: `setContext(context)`
+
+Replaces the whole context (same value as `data-context`) and sends it to the backend right away. Reconnects send the new value too.
+
+```js
+window.autocustChatWidget.setContext({ page: 'pricing', segment: 'b2b' });
+```
+
+- It replaces, it does not merge: pass the full context every time.
+- It lasts for the current page only. On the next page load the widget starts again from `data-context`, so call it again if needed.
+- The gate question answer and the latest suggestion are still merged into what is sent.
+
+### Show a proposal in the chat: `suggest(suggestion)`
+
+Adds an assistant bubble with the given text, without calling the LLM. Returns the suggestion id, or `null` when the input is invalid or the gate question is still unanswered.
+
+```js
+const id = window.autocustChatWidget.suggest({
+  text: 'Want a **free audit** of your site?',   // required, Markdown
+  ctaUrl: 'https://example.com/audit',          // optional, http(s) only
+  ctaText: 'Book the audit',                    // optional, label of the CTA button
+  options: ['Yes, tell me more', { id: 'no', label: 'Not now' }], // optional, up to 5
+});
+```
+
+- **Options** are shown as buttons under the bubble. A click sends the option label as a normal user message, so the LLM answers it, and hides the buttons. An option without an `id` gets `option_1`, `option_2`, and so on.
+- **The LLM sees the proposal**: the latest suggestion (and the chosen option) is merged into the context as `service_suggestion: { id, text, cta_url?, options?, chosen? }`.
+- **While a reply is streaming**, the suggestion is held and shown when the reply ends.
+- With `data-persistent-session="true"` the suggestion is restored after a page reload, like any other message. The widget does not open by itself: call `open()` first if needed.
 
 ## Analytics & Attribution Events
 
@@ -207,6 +238,46 @@ window.addEventListener('autocust:ctaClicked', (event) => {
 - Track which CTAs drive the most engagement
 - A/B test different CTA texts
 - Attribute conversions to specific chat recommendations
+
+---
+
+#### `autocust:messageSent` and `autocust:messageReceived`
+
+`messageSent` is emitted when the user's message is sent to the backend (typed, quick reply, `ask()` or suggestion option). `messageReceived` is emitted when a streamed reply ends.
+
+```javascript
+window.addEventListener('autocust:messageReceived', (event) => {
+  const { sessionId, sender, messageId, length, ctaUrls } = event.detail;
+});
+```
+
+**Event detail:**
+| Property | Type | Description |
+|----------|------|-------------|
+| `sessionId` | string | Chat session id (same as the `aisa_agent_<agentId>` cookie) |
+| `sender` | string | `user` for `messageSent`; `assistant` or `human_agent` for `messageReceived` |
+| `messageId` | string \| null | Id of the message in the widget |
+| `length` | number | Number of characters of the message |
+| `timestamp` | string | ISO 8601 time of the event |
+| `ctaUrls` | string[] | URLs of the CTA buttons under the reply (always empty for `messageSent`) |
+| `text` | string | The message text. Only present with `data-emit-message-text="true"` |
+
+---
+
+#### `autocust:suggestionClicked`
+
+Emitted when the user clicks an option or the CTA of a `suggest()` proposal. A CTA click also emits `autocust:ctaClicked`.
+
+**Event detail:**
+| Property | Type | Description |
+|----------|------|-------------|
+| `sessionId` | string | Chat session id |
+| `suggestionId` | string | The id returned by `suggest()` |
+| `action` | string | `option` or `cta` |
+| `optionId` | string | The clicked option id (`action: 'option'` only) |
+| `label` | string | The clicked option label (`action: 'option'` only) |
+| `url` | string | The CTA URL (`action: 'cta'` only) |
+| `timestamp` | string | ISO 8601 time of the event |
 
 ---
 

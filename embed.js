@@ -105,6 +105,7 @@ import AIChatWidget from "./AIChatWidget.svelte";
         isDemo: false,
         closable: true,
         customCSS: "",
+        emitMessageText: false,
     };
 
     // API config overrides base defaults
@@ -224,6 +225,7 @@ import AIChatWidget from "./AIChatWidget.svelte";
         isDemo: getAttr("data-is-demo", finalDefaults.isDemo),
         closable: getAttr("data-closable", finalDefaults.closable),
         customCSS: getAttr("data-custom-css", finalDefaults.customCSS),
+        emitMessageText: getAttr("data-emit-message-text", finalDefaults.emitMessageText),
       },
     });
 
@@ -232,6 +234,8 @@ import AIChatWidget from "./AIChatWidget.svelte";
         open: () => chatWidget?.openChat?.(),
         close: () => chatWidget?.closeChat?.(),
         ask: (question, options) => chatWidget?.askQuestion?.(question, options),
+        setContext: (context) => chatWidget?.updateContext?.(context),
+        suggest: (suggestion) => chatWidget?.showSuggestion?.(suggestion) ?? null,
       };
     }
   } catch (error) {

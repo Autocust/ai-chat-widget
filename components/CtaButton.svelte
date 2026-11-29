@@ -22,7 +22,8 @@
 <a href={anchor || addUtmParams(url, 'chat', 'chatbot', 'chatbot', widgetConfig.enableUTM)}
    target={anchor ? '_self' : (widgetConfig.openInNewTab ? '_blank' : '_self')}
    class="cta-button"
-   on:click={handleClick}>{ctaText}</a>
+   on:click={handleClick}
+   on:click>{ctaText}</a>
 
 <style>
   .cta-button {

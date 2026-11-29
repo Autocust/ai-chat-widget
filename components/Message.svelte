@@ -1,5 +1,5 @@
 <script>
-  import { getContext } from 'svelte';
+  import { getContext, createEventDispatcher } from 'svelte';
   import GateQuestion from './GateQuestion.svelte';
   import CtaButton from './CtaButton.svelte';
   import ProductCarousel from './ProductCarousel.svelte';
@@ -10,9 +10,14 @@
   export let gateOptions = null;
 
   $: showGateOptions = message.kind === 'gate_question' && !!gateOptions;
+  // suggest() proposals: their options stay clickable until one is chosen
+  $: isSuggestion = message.kind === 'suggestion' && !!message.suggestion;
+  $: suggestionOptions = isSuggestion && !message.suggestion.chosen ? message.suggestion.options : [];
+
+  const dispatch = createEventDispatcher();
 </script>
 
-<div class="message-container {message.sender}-message {message.url || (message.links && message.links.length > 0) || showGateOptions ? 'has-cta' : ''}">
+<div class="message-container {message.sender}-message {message.url || (message.links && message.links.length > 0) || showGateOptions || suggestionOptions.length > 0 ? 'has-cta' : ''}">
   <div class="message">
     {#if message.sender === 'user' && widgetConfig.userMessageIcon}
       <img src={widgetConfig.userMessageIcon} alt="User Icon" class="message-icon user-icon" />
@@ -30,8 +35,19 @@
   {#if showGateOptions}
     <GateQuestion question={message.content} options={gateOptions} on:select />
   {/if}
+  {#if suggestionOptions.length > 0}
+    <GateQuestion
+      question={message.suggestion.text}
+      options={suggestionOptions}
+      on:select={(e) => dispatch('suggestionSelect', { message, option: e.detail })}
+    />
+  {/if}
   {#if message.url}
-    <CtaButton url={message.url} ctaText={message.ctaText} />
+    <CtaButton
+      url={message.url}
+      ctaText={message.ctaText}
+      on:click={() => isSuggestion && dispatch('suggestionCta', { message })}
+    />
   {/if}
   {#if message.links && message.links.length > 0}
     <div class="message-links">

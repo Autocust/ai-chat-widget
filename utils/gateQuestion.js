@@ -48,7 +48,7 @@ export function normalizeGateChoice(raw) {
   return choice;
 }
 
-function contextToObject(context) {
+export function contextToObject(context) {
   if (isPlainObject(context)) return { ...context };
   if (typeof context === 'string') {
     if (!context.trim()) return {};
