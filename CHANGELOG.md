@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.5.0](https://github.com/Autocust/ai-chat-widget/compare/v3.4.3...v3.5.0) (2026-11-29)
+
+
+### Features
+
+* host-page API for chat events, runtime context and suggestions ([4a3d010](https://github.com/Autocust/ai-chat-widget/commit/4a3d0100f5dbb2f585e8ea8604ca9e6a6bdff27c))
+
+
+### Chores
+
+* agents ([97a735f](https://github.com/Autocust/ai-chat-widget/commit/97a735fd38afa78d83b7ac6b80f009e872810fce))
+
 ## [3.4.3](https://github.com/Autocust/ai-chat-widget/compare/v3.4.2...v3.4.3) (2026-10-06)
 
 ### Features
