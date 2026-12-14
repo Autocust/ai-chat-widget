@@ -38,8 +38,16 @@ import AIChatWidget from "./AIChatWidget.svelte";
                 }
                 // Convert snake_case keys from API to camelCase for component props
                 apiConfig = Object.keys(rawConfig).reduce((acc, key) => {
-                    const newKey = key.replace(/_(\w)/g, (_, c) => c.toUpperCase());
+                    const camelKey = key.replace(/_(\w)/g, (_, c) => c.toUpperCase());
+                    // Props with acronyms don't come out of plain camelCasing (enable_utm -> enableUtm)
+                    const newKey = { enableUtm: 'enableUTM', customCss: 'customCSS' }[camelKey] || camelKey;
                     let value = rawConfig[key];
+
+                    if (newKey === 'enableUTM') {
+                        // Unset (null/undefined) keeps the default; "true"/"false" strings become booleans
+                        if (value === null || value === undefined) return acc;
+                        value = value === true || value === 'true';
+                    }
 
                     if (['fontSize', 'width', 'height'].includes(newKey) && typeof value === 'number') {
                         value = `${value}px`;
