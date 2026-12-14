@@ -43,6 +43,12 @@ import AIChatWidget from "./AIChatWidget.svelte";
                     const newKey = { enableUtm: 'enableUTM', customCss: 'customCSS' }[camelKey] || camelKey;
                     let value = rawConfig[key];
 
+                    if (newKey === 'enableUTM') {
+                        // Unset (null/undefined) keeps the default; "true"/"false" strings become booleans
+                        if (value === null || value === undefined) return acc;
+                        value = value === true || value === 'true';
+                    }
+
                     if (['fontSize', 'width', 'height'].includes(newKey) && typeof value === 'number') {
                         value = `${value}px`;
                     }
